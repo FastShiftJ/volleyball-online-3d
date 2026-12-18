@@ -930,7 +930,7 @@ function makePeerRoomService(){
  return{join(name){return new Promise((resolve,reject)=>{
   let done=false;
   const fail=e=>{if(!done){done=true;clearTimeout(tm);reject(e||new Error('fail'));}};
-  const tm=setTimeout(()=>fail(new Error('timeout')),12000);
+  const tm=setTimeout(()=>{const e=new Error('timeout');e.type='timeout';fail(e);},20000);
   const hub=new Peer(PREFIX+name,{debug:0});
   hub.on('open',()=>{if(done){hub.destroy();return;}done=true;clearTimeout(tm);resolve(peerRoom(hub,true,null));});
   hub.on('error',err=>{
@@ -1123,18 +1123,27 @@ function leaveRoom(msg){
 }
 function genCode(){const A='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';let s='';for(let i=0;i<5;i++)s+=A[Math.floor(Math.random()*A.length)];return s;}
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+function netErrText(e){
+ const t=e&&e.type;
+ if(t==='browser-incompatible')return 'Dein Browser unterstützt keine direkten Verbindungen (WebRTC). Probier Chrome, Edge, Firefox oder Safari.';
+ if(t==='network'||t==='server-error'||t==='socket-error'||t==='socket-closed'||t==='timeout')return 'Keine Verbindung zum Vermittlungsserver 0.peerjs.com. Mögliche Gründe: Schul-/Firmen-WLAN, Werbeblocker oder der Server ist kurz nicht erreichbar. Probier ein anderes Netz (z. B. mobile Daten) oder später noch einmal.';
+ if(t==='unavailable-id')return 'Der Code ist schon vergeben. Bitte nochmal versuchen.';
+ return 'Unbekannter Fehler'+(t?' ('+t+')':e&&e.message?' ('+e.message+')':'')+'. Lade die Seite neu und versuch es noch einmal.';
+}
 async function createRoom(){
- if(!RC)return;initAudio();
+ if(!RC)return;initAudio();let lastErr=null;
  $('bCreate').disabled=true;setMenuMsg('Erstelle Raum …');
  try{
   for(let a=0;a<4;a++){
-   const code=genCode(),r=await RC.join('vb-'+code.toLowerCase());
+   setMenuMsg(a?'Erstelle Raum … (Versuch '+(a+1)+')':'Erstelle Raum …');
+   const code=genCode();let r;
+   try{r=await RC.join('vb-'+code.toLowerCase());}catch(e){lastErr=e;if(a<2&&e&&e.type!=='browser-incompatible'){await sleep(1500);continue;}throw e;}
    await sleep(700);
    if(r.peers().some(p=>!p.sameTab&&p.presence&&p.presence.r==='h')){await r.leave().catch(()=>{});continue;}
    RM=r;roomCode=code;break;
   }
-  if(!RM)throw new Error('kein Code');
- }catch(e){setMenuMsg('Raum konnte nicht erstellt werden. Versuch es noch einmal.',true);$('bCreate').disabled=false;return;}
+  if(!RM)throw lastErr||new Error('kein Code');
+ }catch(e){setMenuMsg('Raum konnte nicht erstellt werden: '+netErrText(e||lastErr),true);$('bCreate').disabled=false;return;}
  $('bCreate').disabled=false;
  role='host';mode='lobby';lobby.slots=['@h',...Array(11).fill(null)];
  try{location.hash='raum-'+roomCode.toLowerCase();}catch(e){}
@@ -1172,7 +1181,7 @@ async function joinRoom(){
  const code=$('code').value.toUpperCase().replace(/[^A-Z0-9]/g,'');
  if(code.length!==5){setMenuMsg('Der Raumcode hat 5 Zeichen.',true);return;}
  $('bJoin').disabled=true;setMenuMsg('Trete bei …');
- try{RM=await RC.join('vb-'+code.toLowerCase());}catch(e){RM=null;setMenuMsg('Beitreten fehlgeschlagen. Versuch es noch einmal.',true);$('bJoin').disabled=false;return;}
+ try{RM=await RC.join('vb-'+code.toLowerCase());}catch(e){RM=null;setMenuMsg('Beitreten fehlgeschlagen: '+netErrText(e),true);$('bJoin').disabled=false;return;}
  $('bJoin').disabled=false;
  if(RM.created===true){const r=RM;RM=null;r.leave().catch(()=>{});setMenuMsg('Kein Raum mit diesem Code gefunden.',true);return;}
  role='client';roomCode=code;mode='lobby';foundHost=false;hostInfo=null;joinedAt=performance.now();buf=[];cInp={k:0,h:0,j:0,t:0};lastSent='';
